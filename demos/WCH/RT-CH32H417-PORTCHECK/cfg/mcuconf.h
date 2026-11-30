@@ -120,3 +120,8 @@
 #if !defined(HAL_XIP_ENABLED)
 #define HAL_XIP_ENABLED                        FALSE
 #endif
+
+#define CH32H417_SYSPLL_SOURCE  CH32H417_SYSPLL_USBHS
+#define CH32H417_HPRE_DIV       1U
+#define CH32H417_FPRE_DIV       4U
+#define CH32H417_VDDK_BOOST     TRUE

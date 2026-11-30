@@ -38,6 +38,49 @@ uint32_t ch32h417_timclk1 = CH32H417_TIMCLK1;
 uint32_t ch32h417_adcclk = 0U;
 
 /*===========================================================================*/
+/* Driver local functions.                                                   */
+/*===========================================================================*/
+
+/**
+ * @brief   Decodes the frequency of the main PLL from the hardware state.
+ * @details The PLLMUL table and the half-step handling are the same as
+ *          the ones used by the vendor RCC_GetClocksFreq(). The main PLL
+ *          is decoded independently of the selected system PLL source
+ *          because it can also be the output of the USBHS PLL.
+ *
+ * @return              The main PLL output frequency in Hz.
+ *
+ * @notapi
+ */
+static uint32_t ch32h417_main_pll_freq(void) {
+  static const uint8_t pllmul[32] = {
+    4U,  6U,  7U,  8U, 17U,  9U, 19U, 10U,
+   21U, 11U, 23U, 12U, 25U, 13U, 14U, 15U,
+   16U, 17U, 18U, 19U, 20U, 22U, 24U, 26U,
+   28U, 30U, 32U, 34U, 36U, 38U, 40U, 59U
+  };
+  uint32_t mulenc = RCC->PLLCFGR & (uint32_t)RCC_PLLMUL;
+  uint32_t refdiv = (((RCC->PLLCFGR & (uint32_t)RCC_PLL_SRC_DIV) >> 8) + 1U);
+  uint32_t reffreq;
+
+  if ((RCC->PLLCFGR & (uint32_t)RCC_PLLSRC) == (uint32_t)RCC_PLLSRC_HSE) {
+    reffreq = CH32H417_HSECLK / refdiv;
+  }
+  else {
+    reffreq = CH32H417_HSICLK / refdiv;
+  }
+
+  /* The x8.5 ... x12.5 factors are stored as odd values, the vendor
+     code divides the product by two for those encodings only. */
+  if ((mulenc == 4U) || (mulenc == 6U) || (mulenc == 8U) ||
+      (mulenc == 10U) || (mulenc == 12U)) {
+    return (reffreq * (uint32_t)pllmul[mulenc]) >> 1;
+  }
+
+  return reffreq * (uint32_t)pllmul[mulenc];
+}
+
+/*===========================================================================*/
 /* Driver exported functions.                                                */
 /*===========================================================================*/
 
@@ -46,21 +89,25 @@ uint32_t ch32h417_adcclk = 0U;
  *          @p stm32_clock_init()), invoked from @p __early_init()
  *          before the DATA/BSS segments are initialized.
  * @details Builds the tree described by the "Clock tree configuration"
- *          macros of @p hal_lld.h: the reference oscillator (HSE or
- *          HSI) feeds the main PLL, the PLL output is the system clock
- *          and the HB prescaler (HPRE) and the HCLK prescaler (FPRE)
- *          derive the core and the HB bus clocks from it. With the
- *          default configuration the result is HSE 25MHz -> PLL
- *          (x16, /1) -> SYSCLK 400MHz, HPRE=DIV1 (V5F core on SYSCLK),
- *          FPRE=DIV4 (HCLK/V3F domain = 100MHz).
+ *          macros of @p hal_lld.h. The selected system PLL (main PLL or
+ *          fixed 480MHz USBHS PLL) feeds SYSCLK, the HB prescaler (HPRE)
+ *          derives the V5F core clock and the FPRE prescaler derives the
+ *          V3F/HCLK clock. The default configuration is HSE 25MHz -> main
+ *          PLL (x16, /1) -> SYSCLK 400MHz, HPRE=DIV1, FPRE=DIV4, giving
+ *          400MHz V5F and 100MHz V3F/HCLK. The 480M/120M configuration
+ *          selects the USBHS PLL, HPRE=DIV2 and FPRE=DIV2, giving
+ *          480MHz SYSCLK, 240MHz V5F and 120MHz V3F/HCLK; HPRE=DIV1 with
+ *          FPRE=DIV4 and @p CH32H417_VDDK_BOOST gives 480MHz V5F instead.
  *          When the V3F boot stub has already set up a matching tree
  *          (the normal dual-core case) the existing configuration is
  *          kept untouched; otherwise the vendor sequence, taken from
- *          the WCH system file, rebuilds it, so the V5F image is also
- *          self-sufficient when started without the V3F stub having
+ *          the WCH system file, rebuilds it, so each core image is also
+ *          self-sufficient when started without the other one having
  *          configured anything.
  * @note    Register and rodata operations only: this runs before
  *          .data/.bss initialization, no RAM globals may be touched.
+ *          The constant PLLMUL table in @p ch32h417_main_pll_freq() is
+ *          only used after startup, from @p hal_lld_init().
  * @note    HSE start-up failure behavior matches the vendor code: the
  *          system remains on the reset clock (HSI), without fallback;
  *          the assertion in @p hal_lld_init() flags it on debug builds.
@@ -72,11 +119,20 @@ void ch32h417_clock_init(void) {
 #if !CH32H417_NO_INIT
   /* Idempotent fast path: verify the running tree against the target
      configuration field by field (no RAM access). */
-  if (((RCC->CFGR0 & RCC_SWS) == (uint32_t)0x08) &&          /* SYSCLK = PLL */
+  if (((RCC->CFGR0 & RCC_SWS) == (uint32_t)0x08) &&
+      ((RCC->PLLCFGR & RCC_SYSPLL_SEL) == (uint32_t)CH32H417_SYSCLK_ENC) &&
+      ((RCC->PLLCFGR & RCC_SYSPLL_GATE) != (uint32_t)0) &&
+#if CH32H417_SYSPLL_SOURCE == CH32H417_SYSPLL_USBHS
+      ((RCC->PLLCFGR2 & RCC_USBHSPLLSRC) ==
+         (uint32_t)CH32H417_USBHSPLL_SOURCE_ENC) &&
+      ((RCC->PLLCFGR2 & RCC_USBHSPLL_REFSEL) ==
+         (uint32_t)CH32H417_USBHSPLL_REFSEL_ENC) &&
+      ((RCC->CTLR & RCC_USBHS_PLLRDY) != (uint32_t)0) &&
+#else
       ((RCC->PLLCFGR & RCC_PLLSRC) == (uint32_t)CH32H417_PLL_SOURCE) &&
       ((RCC->PLLCFGR & RCC_PLLMUL) == (uint32_t)CH32H417_PLL_MUL_ENC) &&
       ((RCC->PLLCFGR & RCC_PLL_SRC_DIV) == (uint32_t)CH32H417_PLL_SRC_DIV_ENC) &&
-      ((RCC->PLLCFGR & RCC_SYSPLL_SEL) == (uint32_t)0) &&
+#endif
       ((RCC->CFGR0 & RCC_HPRE) == (uint32_t)CH32H417_HPRE_ENC) &&
       ((RCC->CFGR0 & RCC_FPRE) == (uint32_t)CH32H417_FPRE_ENC)) {
     /* The tree is already in place, the flash latency is the only
@@ -109,6 +165,20 @@ void ch32h417_clock_init(void) {
   RCC->PLLCFGR2 &= 0xFFF0E080;
   RCC->PLLCFGR2 |= 0x00080020;
 
+#if CH32H417_VDDK_BOOST
+  /* The 480MHz V5F core option requires VDDK = 1.25V. It must be
+     programmed before the PLL is started, as in the vendor code. */
+  {
+    volatile uint32_t *cfgr0 = (volatile uint32_t *)SYS_CFGR0_BASE;
+    uint32_t vddk = *cfgr0;
+
+    vddk &= ~(0x7U << 4);
+    vddk |= (0x5U << 4);
+    *cfgr0 = vddk;
+    CH32H417_DSB();
+  }
+#endif /* CH32H417_VDDK_BOOST */
+
 #if CH32H417_USE_HSE
   /* HSE activation with the vendor bounded wait. */
   {
@@ -131,7 +201,35 @@ void ch32h417_clock_init(void) {
   }
 #endif /* CH32H417_USE_HSE */
 
-  /* PLL configuration: reference clock, input divider and
+#if CH32H417_SYSPLL_SOURCE == CH32H417_SYSPLL_USBHS
+  /* USBHS PLL configuration: 25/20/24/32MHz reference -> fixed 480MHz
+     output. The source and the reference are selected before the PLL
+     is enabled, exactly as the vendor SetSYSCLK_480M_*() functions do. */
+  RCC->PLLCFGR2 &= (uint32_t)~RCC_USBHSPLL_REFSEL;
+  RCC->PLLCFGR2 |= (uint32_t)CH32H417_USBHSPLL_REFSEL_ENC;
+  RCC->PLLCFGR2 &= (uint32_t)~RCC_USBHSPLLSRC;
+  RCC->PLLCFGR2 |= (uint32_t)CH32H417_USBHSPLL_SOURCE_ENC;
+  CH32H417_DSB();
+  while ((RCC->PLLCFGR2 & (uint32_t)RCC_USBHSPLLSRC) !=
+         (uint32_t)CH32H417_USBHSPLL_SOURCE_ENC) {
+  }
+
+  RCC->CTLR |= (uint32_t)RCC_USBHS_PLLON;
+  CH32H417_DSB();
+  while ((RCC->CTLR & (uint32_t)RCC_USBHS_PLLRDY) !=
+         (uint32_t)RCC_USBHS_PLLRDY) {
+  }
+
+  /* Select the USBHS PLL as the system PLL source. */
+  RCC->PLLCFGR &= (uint32_t)~RCC_SYSPLL_GATE;
+  RCC->PLLCFGR &= (uint32_t)~RCC_SYSPLL_SEL;
+  RCC->PLLCFGR |= (uint32_t)CH32H417_SYSCLK_ENC;
+  CH32H417_DSB();
+  while ((RCC->PLLCFGR & (uint32_t)RCC_SYSPLL_SEL) !=
+         (uint32_t)CH32H417_SYSCLK_ENC) {
+  }
+#else /* CH32H417_SYSPLL_SOURCE == CH32H417_SYSPLL_PLL */
+  /* Main PLL configuration: reference clock, input divider and
      multiplication factor, all taken from the configuration macros. */
   RCC->PLLCFGR &= (uint32_t)~RCC_PLLMUL;
   RCC->PLLCFGR |= (uint32_t)CH32H417_PLL_MUL_ENC;
@@ -149,12 +247,14 @@ void ch32h417_clock_init(void) {
   while ((RCC->CTLR & RCC_PLLRDY) != (uint32_t)RCC_PLLRDY) {
   }
 
-  /* Release the system PLL selector until the tree is ready. */
+  /* Keep the main PLL selected as the system PLL source. */
   RCC->PLLCFGR &= (uint32_t)~RCC_SYSPLL_GATE;
   RCC->PLLCFGR &= (uint32_t)~RCC_SYSPLL_SEL;
   CH32H417_DSB();
-  while ((RCC->PLLCFGR & (uint32_t)RCC_SYSPLL_SEL) != (uint32_t)0) {
+  while ((RCC->PLLCFGR & (uint32_t)RCC_SYSPLL_SEL) !=
+         (uint32_t)CH32H417_SYSCLK_ENC) {
   }
+#endif /* CH32H417_SYSPLL_SOURCE */
 
   /* Core and bus prescalers. */
   RCC->CFGR0 &= (uint32_t)~RCC_HPRE;
@@ -168,7 +268,7 @@ void ch32h417_clock_init(void) {
   /* The latency must be committed before the speed switch below. */
   CH32H417_DSB();
 
-  /* Switch SYSCLK over to the PLL. */
+  /* Switch SYSCLK over to the selected system PLL. */
   RCC->PLLCFGR |= (uint32_t)RCC_SYSPLL_GATE;
   RCC->CFGR0 &= (uint32_t)~RCC_SW;
   RCC->CFGR0 |= (uint32_t)RCC_SW_PLL;
@@ -258,7 +358,9 @@ void ch32h417_clock_update_live(void) {
   ch32h417_sysclk = clocks.SYSCLK_Frequency;
   ch32h417_hclk = clocks.HCLK_Frequency;
   ch32h417_core1clk = clocks.Core_Frequency;
-  ch32h417_pllclk = ch32h417_sysclk;
+  /* The PLL clock is decoded separately: with the USBHS PLL selected as
+     SYSPLL it is no longer equal to SYSCLK. */
+  ch32h417_pllclk = ch32h417_main_pll_freq();
   ch32h417_timclk1 = ch32h417_hclk;
   ch32h417_adcclk = clocks.ADCCLK_Frequency;
 }

@@ -24,15 +24,32 @@
  *          frequencies of the clock domains are then computed from
  *          those macros and exported to the peripheral drivers:
  *
- *          - CH32H417_SYSCLK:    system clock, the output of the main
- *                                PLL.
- *          - CH32H417_CORE1CLK:  clock of the RISC-V V5F core.
- *          - CH32H417_HCLK:      clock of the HB bus, this is the clock
- *                                of all the peripherals placed on the
- *                                HB1, HB2 and HB domains.
+ *          - CH32H417_SYSCLK:    system clock, the output of the selected
+ *                                system PLL (main PLL or USBHS PLL).
+ *          - CH32H417_CORE1CLK:  clock of the RISC-V V5F core, SYSCLK
+ *                                divided by the HB prescaler.
+ *          - CH32H417_HCLK:      clock of the HB bus and of the V3F core,
+ *                                CORE1CLK divided by the FPRE prescaler.
  *          - CH32H417_TIMCLK1:   clock of the timers, same as HCLK.
- *          - CH32H417_PLLCLK:    output of the main PLL, it clocks the
- *                                SDMMC, DFSDM, SAI and ECDC blocks.
+ *          - CH32H417_PLLCLK:    output of the main PLL, independent of
+ *                                the selected system PLL source.
+ *
+ *          Two system PLL sources are supported, mirroring the WCH
+ *          system_ch32h417.c configurations:
+ *
+ *          - CH32H417_SYSPLL_PLL (default): the main PLL is fed by HSE
+ *            or HSI through CH32H417_PLL_SRC_DIV and CH32H417_PLL_MUL.
+ *            With HSE 25MHz, x16, HPRE=1, FPRE=4 this gives the standard
+ *            400MHz SYSCLK / 400MHz V5F / 100MHz V3F-HCLK tree.
+ *          - CH32H417_SYSPLL_USBHS: the fixed 480MHz USBHS PLL is used
+ *            as the system PLL. With HPRE=2, FPRE=2 this gives the
+ *            480MHz SYSCLK / 240MHz V5F / 120MHz V3F-HCLK tree; with
+ *            HPRE=1, FPRE=4 and CH32H417_VDDK_BOOST enabled it gives
+ *            480MHz SYSCLK / 480MHz V5F / 120MHz V3F-HCLK (commercial
+ *            temperature range only, see the WCH datasheet).
+ *
+ *          Both sources can be driven from HSE or HSI by means of
+ *          CH32H417_USE_HSE.
  *
  * @addtogroup HAL
  * @{
@@ -61,6 +78,18 @@
  * @brief   Requires the SPI driver v2 model (msg_t based transfers).
  */
 #define HAL_LLD_SELECT_SPI_V2           TRUE
+
+/**
+ * @name    System PLL source identifiers.
+ * @brief   Values of @p CH32H417_SYSPLL_SOURCE, matching the RCC_SYSPLL_SEL
+ *          field encodings of @p RCC_PLLCFGR (RCC_SYSPLL_PLL and
+ *          RCC_SYSPLL_USBHS). Plain constants are used so that the
+ *          values can also be tested in preprocessor expressions.
+ * @{
+ */
+#define CH32H417_SYSPLL_PLL             0x00000000U
+#define CH32H417_SYSPLL_USBHS           0x40000000U
+/** @} */
 /** @} */
 
 /*===========================================================================*/
@@ -87,16 +116,50 @@
 #endif
 
 /**
- * @brief   Main PLL reference clock source.
+ * @brief   Main PLL / USBHS PLL reference clock source.
  * @note    TRUE selects the HSE external oscillator, FALSE selects the
- *          HSI internal oscillator.
+ *          HSI internal oscillator. The choice applies to both PLLs.
  */
 #if !defined(CH32H417_USE_HSE) || defined(__DOXYGEN__)
 #define CH32H417_USE_HSE                    TRUE
 #endif
 
 /**
+ * @brief   System PLL (SYSPLL) source.
+ * @note    @p CH32H417_SYSPLL_PLL selects the programmable main PLL,
+ *          @p CH32H417_SYSPLL_USBHS selects the fixed 480MHz USBHS PLL.
+ */
+#if !defined(CH32H417_SYSPLL_SOURCE) || defined(__DOXYGEN__)
+#define CH32H417_SYSPLL_SOURCE              CH32H417_SYSPLL_PLL
+#endif
+
+/**
+ * @brief   USBHS PLL reference frequency in MHz.
+ * @note    Supported values are 20, 24, 25 and 32, they select the
+ *          RCC_USBHSPLL_REFSEL field. The USBHS PLL output is fixed at
+ *          480MHz regardless of the reference. When HSI is used as the
+ *          reference this setting must be 25 (the CH32H417 HSI is 25MHz).
+ */
+#if !defined(CH32H417_USBHSPLL_REFER) || defined(__DOXYGEN__)
+#define CH32H417_USBHSPLL_REFER             25U
+#endif
+
+/**
+ * @brief   Raises the VDDK core supply to 1.25V.
+ * @note    Mandatory when the V5F core is clocked above 400MHz, as in
+ *          the 480MHz SYSCLK / 480MHz V5F configuration. It is not
+ *          required for the 480MHz SYSCLK / 240MHz V5F configuration.
+ * @note    Operating the V5F core at 480MHz is only intended for
+ *          commercial applications with Ta <= 70C and good cooling.
+ */
+#if !defined(CH32H417_VDDK_BOOST) || defined(__DOXYGEN__)
+#define CH32H417_VDDK_BOOST                 FALSE
+#endif
+
+/**
  * @brief   Main PLL reference clock divider, 1...64.
+ * @note    Only used when @p CH32H417_SYSPLL_SOURCE is
+ *          @p CH32H417_SYSPLL_PLL.
  */
 #if !defined(CH32H417_PLL_SRC_DIV) || defined(__DOXYGEN__)
 #define CH32H417_PLL_SRC_DIV               1U
@@ -106,7 +169,8 @@
  * @brief   Main PLL multiplication factor.
  * @note    The RM offers the factors x4, x6, x7, x8 up to x40 and x59,
  *          the half steps x8.5 ... x12.5 are selected with
- *          @p CH32H417_PLL_MUL_HALF.
+ *          @p CH32H417_PLL_MUL_HALF. Only used when
+ *          @p CH32H417_SYSPLL_SOURCE is @p CH32H417_SYSPLL_PLL.
  */
 #if !defined(CH32H417_PLL_MUL) || defined(__DOXYGEN__)
 #define CH32H417_PLL_MUL                   16U
@@ -122,17 +186,20 @@
 #endif
 
 /**
- * @brief   HB prescaler, SYSCLK to Core1 clock divider.
+ * @brief   HB prescaler, SYSCLK to V5F core clock divider.
  * @note    The supported values are 1, 2, 4, 8, 16, 64, 128, 256 and
- *          512.
+ *          512. Use 1 for the 400M/400M and 480M/480M configurations,
+ *          2 for the 480M/240M configuration.
  */
 #if !defined(CH32H417_HPRE_DIV) || defined(__DOXYGEN__)
 #define CH32H417_HPRE_DIV                  1U
 #endif
 
 /**
- * @brief   FPRE prescaler, Core1 clock to HCLK divider.
- * @note    The supported values are 1, 2 and 4.
+ * @brief   FPRE prescaler, V5F core clock to HCLK/V3F divider.
+ * @note    The supported values are 1, 2 and 4. Use 4 for the
+ *          400M/100M and 480M/120M (V5F=480MHz) configurations, 2 for
+ *          the 480M/120M (V5F=240MHz) configuration.
  */
 #if !defined(CH32H417_FPRE_DIV) || defined(__DOXYGEN__)
 #define CH32H417_FPRE_DIV                  4U
@@ -163,18 +230,46 @@
 #error "Using a wrong mcuconf.h file, CH32H417_MCUCONF not defined"
 #endif
 
+#if (CH32H417_SYSPLL_SOURCE != CH32H417_SYSPLL_PLL) &&                      \
+    (CH32H417_SYSPLL_SOURCE != CH32H417_SYSPLL_USBHS)
+#error "CH32H417_SYSPLL_SOURCE must be CH32H417_SYSPLL_PLL or CH32H417_SYSPLL_USBHS"
+#endif
+
 #if (CH32H417_PLL_SRC_DIV < 1U) || (CH32H417_PLL_SRC_DIV > 64U)
 #error "CH32H417_PLL_SRC_DIV must be in the range 1...64"
 #endif
 
-/* Main PLL reference clock and its register encoding. */
+/* Reference clock source encodings for both PLLs. */
 #if CH32H417_USE_HSE
-#define CH32H417_PLL_SOURCE                RCC_PLLSRC_HSE
-#define CH32H417_PLL_REFFREQ               (CH32H417_HSECLK / CH32H417_PLL_SRC_DIV)
+#define CH32H417_PLL_SOURCE                 RCC_PLLSRC_HSE
+#define CH32H417_PLL_REFFREQ                (CH32H417_HSECLK / CH32H417_PLL_SRC_DIV)
+#define CH32H417_USBHSPLL_SOURCE_ENC        RCC_USBHSPLLSRC_HSE
 #else
-#define CH32H417_PLL_SOURCE                RCC_PLLSRC_HSI
-#define CH32H417_PLL_REFFREQ               (CH32H417_HSICLK / CH32H417_PLL_SRC_DIV)
+#define CH32H417_PLL_SOURCE                 RCC_PLLSRC_HSI
+#define CH32H417_PLL_REFFREQ                (CH32H417_HSICLK / CH32H417_PLL_SRC_DIV)
+#define CH32H417_USBHSPLL_SOURCE_ENC        RCC_USBHSPLLSRC_HSI
 #endif
+
+/* USBHS PLL reference selection. The PLL output is fixed at 480MHz. */
+#if   CH32H417_USBHSPLL_REFER == 25U
+#define CH32H417_USBHSPLL_REFSEL_ENC        RCC_USBHSPLL_REFSEL_25MHZ
+#elif CH32H417_USBHSPLL_REFER == 20U
+#define CH32H417_USBHSPLL_REFSEL_ENC        RCC_USBHSPLL_REFSEL_20MHZ
+#elif CH32H417_USBHSPLL_REFER == 24U
+#define CH32H417_USBHSPLL_REFSEL_ENC        RCC_USBHSPLL_REFSEL_24MHZ
+#elif CH32H417_USBHSPLL_REFER == 32U
+#define CH32H417_USBHSPLL_REFSEL_ENC        RCC_USBHSPLL_REFSEL_32MHZ
+#else
+#error "CH32H417_USBHSPLL_REFER must be 20, 24, 25 or 32"
+#endif
+
+#if (CH32H417_SYSPLL_SOURCE == CH32H417_SYSPLL_USBHS) && !CH32H417_USE_HSE
+#if CH32H417_USBHSPLL_REFER != 25U
+#error "the CH32H417 HSI is 25MHz, CH32H417_USBHSPLL_REFER must be 25"
+#endif
+#endif
+
+#define CH32H417_USBHSPLLCLK                480000000U
 
 /* Main PLL multiplication factor expressed in half units, the RM offers
    the half steps x8.5 ... x12.5 on top of the integer factors. */
@@ -288,28 +383,43 @@
    RCC_PLLCFGR, the divider value is encoded as (divider - 1). */
 #define CH32H417_PLL_SRC_DIV_ENC            (((CH32H417_PLL_SRC_DIV - 1U) & 0x3FU) << 8)
 
-/* System clock frequency in Hz, the output of the main PLL. */
+/* System clock and its SYSPLL_SEL encoding. */
+#if CH32H417_SYSPLL_SOURCE == CH32H417_SYSPLL_USBHS
+#define CH32H417_SYSCLK                     CH32H417_USBHSPLLCLK
+#define CH32H417_SYSCLK_ENC                 CH32H417_SYSPLL_USBHS
+#else
 #define CH32H417_SYSCLK                     ((CH32H417_PLL_REFFREQ * CH32H417_PLL_MUL_HALF_UNITS) / 2U)
+#define CH32H417_SYSCLK_ENC                 CH32H417_SYSPLL_PLL
+#endif
 
 /* Clock of the RISC-V V5F core, SYSCLK divided by the HB prescaler. */
 #define CH32H417_CORE1CLK                   (CH32H417_SYSCLK / CH32H417_HPRE_DIV)
 
-/* HCLK frequency in Hz, the clock of the HB bus and of all the
-   peripherals placed on the HB1, HB2 and HB domains. */
+/* HCLK frequency in Hz, the clock of the HB bus, of the V3F core and of
+   all the peripherals placed on the HB1, HB2 and HB domains. */
 #define CH32H417_HCLK                       (CH32H417_CORE1CLK / CH32H417_FPRE_DIV)
 
 /* Frequency of the main PLL output in Hz, it clocks the SDMMC, DFSDM,
-   SAI and ECDC blocks (RM 3.3.5). */
-#define CH32H417_PLLCLK                     CH32H417_SYSCLK
+   SAI and ECDC blocks (RM 3.3.5). It is kept separate from SYSCLK
+   because the system PLL can also be the USBHS PLL. */
+#define CH32H417_PLLCLK                     ((CH32H417_PLL_REFFREQ * CH32H417_PLL_MUL_HALF_UNITS) / 2U)
 
 /* Frequency of the timers in Hz, all the timers (TIM1..TIM12) are
    clocked by HCLK on this platform. */
 #define CH32H417_TIMCLK1                    CH32H417_HCLK
 
-/* The system clock cannot exceed the 400MHz maximum of the V5F core,
-   the check is evaluated in 64 bits by the preprocessor. */
-#if (CH32H417_SYSCLK > 400000000U)
-#error "the configured system clock exceeds the 400MHz limit"
+/* The system clock cannot exceed the 480MHz USBHS PLL output. */
+#if (CH32H417_SYSCLK > 480000000U)
+#error "the configured system clock exceeds the 480MHz limit"
+#endif
+
+#if (CH32H417_CORE1CLK > 480000000U)
+#error "the configured V5F core clock exceeds the 480MHz limit"
+#endif
+
+/* Above 400MHz the V5F core requires the 1.25V VDDK setting. */
+#if (CH32H417_CORE1CLK > 400000000U) && !CH32H417_VDDK_BOOST
+#error "a V5F core clock above 400MHz requires CH32H417_VDDK_BOOST TRUE"
 #endif
 
 /* Flash access latency, the SCK_CFG field of FLASH_ACTLR selects the
@@ -397,7 +507,7 @@ void ch32h417_icache_invalidate(void);
 /** @} */
 
 /**
- * @brief   Full memory barrier (fence iorw,iorw).
+ * @brief   Full memory barrier (fence iorw, iorw).
  * @details The CH32H417 V5F core is dual-issue and out-of-order (RM
  *          ch4.1): device write buffering and clock domain crossings
  *          (RCC gate -> peripheral, PWR -> backup domain, oscillator
