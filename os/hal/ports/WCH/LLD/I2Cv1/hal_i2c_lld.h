@@ -157,7 +157,8 @@ typedef struct hal_i2c_driver I2CDriver;
   I2C_TypeDef               *i2c;                                          \
   /* Associated DMA channels.*/                                            \
   const ch32_dma_stream_t   *dmarx;                                        \
-  const ch32_dma_stream_t   *dmatx;
+  const ch32_dma_stream_t   *dmatx;                                        \
+  thread_reference_t        thread;
 
 /**
  * @brief   Structure representing an I2C driver.

@@ -153,6 +153,7 @@ __FASTRAMFUNC__ void st_lld_serve_interrupt(void) {
 
   sr &= enabled;
   ST_TIM->INTFR = ~sr;
+  __asm__ volatile("fence iow, iow" ::: "memory");
 
   if ((sr & CH32_TIM_CC1IF) != 0U)
 #endif

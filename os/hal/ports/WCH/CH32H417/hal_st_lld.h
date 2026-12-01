@@ -260,8 +260,11 @@ static inline void st_lld_start_alarm(systime_t abstime) {
   osalDbgAssert(st_lld_is_alarm_active() == false, "already active");
 
   ST_TIM->ST_REG_CH1CVR = abstime;
+  __asm__ volatile("fence iow, iow" ::: "memory");
   ST_TIM->INTFR = 0;
+  __asm__ volatile("fence iow, iow" ::: "memory");
   ST_TIM->DMAINTENR |= 1U << 1;
+  __asm__ volatile("fence iow, iow" ::: "memory");
 }
 
 /**
@@ -272,6 +275,7 @@ static inline void st_lld_start_alarm(systime_t abstime) {
 static inline void st_lld_stop_alarm(void) {
 
   ST_TIM->DMAINTENR &= ~(1U << 1);
+  __asm__ volatile("fence iow, iow" ::: "memory");
 }
 
 /**
@@ -282,6 +286,7 @@ static inline void st_lld_stop_alarm(void) {
 static inline void st_lld_set_alarm(systime_t abstime) {
 
   ST_TIM->ST_REG_CH1CVR = abstime;
+  __asm__ volatile("fence iow, iow" ::: "memory");
 }
 
 /**

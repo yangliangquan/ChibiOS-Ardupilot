@@ -111,31 +111,28 @@ static msg_t wait_event(I2CDriver *i2cp,
       i2cp->errors |= I2C_TIMEOUT;
       return MSG_TIMEOUT;
     }
+
+    osalThreadSleepS(TIME_US2I(30));
   }
 }
 
-/**
- * @brief   Waits for a DMA transfer completion with deadline and errors.
- *
- * @return              MSG_OK, MSG_TIMEOUT or MSG_RESET.
- */
 static msg_t wait_dma(I2CDriver *i2cp,
                       const ch32_dma_stream_t *dmastp,
                       systime_t start,
                       systime_t deadline) {
+  (void)dmastp;
 
-  for (;;) {
-    if (ch32DmaStreamGetTransactionSize(dmastp) == 0U) {
-      return MSG_OK;
-    }
-    if (check_errors(i2cp)) {
-      return MSG_RESET;
-    }
-    if (!chTimeIsInRangeX(chVTGetSystemTimeX(), start, deadline)) {
-      i2cp->errors |= I2C_TIMEOUT;
-      return MSG_TIMEOUT;
-    }
+  const systime_t now = chVTGetSystemTimeX();
+  if (!chTimeIsInRangeX(now, start, deadline)) {
+    i2cp->errors |= I2C_TIMEOUT;
+    return MSG_TIMEOUT;
   }
+  const msg_t msg = osalThreadSuspendTimeoutS(&i2cp->thread,
+                                              (sysinterval_t)(deadline - now));
+  if (msg == MSG_TIMEOUT) {
+    i2cp->errors |= I2C_TIMEOUT;
+  }
+  return msg;
 }
 
 /**
@@ -147,6 +144,19 @@ static void abort_transfer(I2CDriver *i2cp) {
   I2C_DMALastTransferCmd(i2cp->i2c, DISABLE);
   I2C_GenerateSTOP(i2cp->i2c, ENABLE);
   I2C_AcknowledgeConfig(i2cp->i2c, ENABLE);
+}
+
+static void i2c_dma_isr(void *p, uint32_t flags) {
+  I2CDriver *i2cp = (I2CDriver *)p;
+
+  osalSysLockFromISR();
+  const msg_t m = ((flags & CH32_DMA_ISR_TEIF) != 0U)
+                      ? (i2cp->errors |= I2C_BUS_ERROR, MSG_RESET)
+                      : MSG_OK;
+  if (i2cp->thread != NULL) {
+    osalThreadResumeI(&i2cp->thread, m);
+  }
+  osalSysUnlockFromISR();
 }
 
 /**
@@ -189,19 +199,17 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     osalDbgAssert(false, "invalid I2C instance");
     return MSG_RESET;
   }
-
-  /* The data phase is polled, no DMA interrupt callback is registered.
-     Channels already held are reused, the routing is persistent for the
-     lifetime of the driver, so a repeated start cannot leak them.*/
   if (i2cp->dmarx == NULL) {
-    i2cp->dmarx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio, NULL, NULL);
+    i2cp->dmarx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio,
+                                      i2c_dma_isr, i2cp);
     osalDbgAssert(i2cp->dmarx != NULL, "I2C RX DMA channel not available");
     if (i2cp->dmarx == NULL) {
       return MSG_RESET;
     }
   }
   if (i2cp->dmatx == NULL) {
-    i2cp->dmatx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio, NULL, NULL);
+    i2cp->dmatx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio,
+                                      i2c_dma_isr, i2cp);
     osalDbgAssert(i2cp->dmatx != NULL, "I2C TX DMA channel not available");
     if (i2cp->dmatx == NULL) {
       ch32DmaStreamFreeI(i2cp->dmarx);
@@ -231,15 +239,19 @@ void i2c_lld_init(void) {
 
 #if CH32H417_I2C_USE_I2C1 == TRUE
   i2cObjectInit(&I2CD1);
+  I2CD1.thread = NULL;
 #endif
 #if CH32H417_I2C_USE_I2C2 == TRUE
   i2cObjectInit(&I2CD2);
+  I2CD2.thread = NULL;
 #endif
 #if CH32H417_I2C_USE_I2C3 == TRUE
   i2cObjectInit(&I2CD3);
+  I2CD3.thread = NULL;
 #endif
 #if CH32H417_I2C_USE_I2C4 == TRUE
   i2cObjectInit(&I2CD4);
+  I2CD4.thread = NULL;
 #endif
 }
 
@@ -385,6 +397,8 @@ msg_t i2c_lld_master_transmit_timeout(I2CDriver *i2cp,
                          CH32_DMA_CFGR_DIR_M2P | CH32_DMA_CFGR_MINC |
                          CH32_DMA_CFGR_PSIZE_BYTE | CH32_DMA_CFGR_MSIZE_BYTE);
     ch32DmaStreamClearInterrupt(i2cp->dmatx);
+    /* 使能传输完成/错误中断, 供 i2c_dma_isr 唤醒 wait_dma */
+    i2cp->dmatx->channel->CFGR |= CH32_DMA_CFGR_TCIE | CH32_DMA_CFGR_TEIE;
 
     I2C_DMACmd(i2c, ENABLE);
     ch32DmaStreamEnable(i2cp->dmatx);
@@ -436,6 +450,8 @@ msg_t i2c_lld_master_transmit_timeout(I2CDriver *i2cp,
                        CH32_DMA_CFGR_DIR_P2M | CH32_DMA_CFGR_MINC |
                        CH32_DMA_CFGR_PSIZE_BYTE | CH32_DMA_CFGR_MSIZE_BYTE);
   ch32DmaStreamClearInterrupt(i2cp->dmarx);
+  /* 使能传输完成/错误中断, 供 i2c_dma_isr 唤醒 wait_dma */
+  i2cp->dmarx->channel->CFGR |= CH32_DMA_CFGR_TCIE | CH32_DMA_CFGR_TEIE;
 
   I2C_DMALastTransferCmd(i2c, ENABLE);
   I2C_DMACmd(i2c, ENABLE);
