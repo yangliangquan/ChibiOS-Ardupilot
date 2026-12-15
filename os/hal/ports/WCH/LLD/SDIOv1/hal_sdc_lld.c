@@ -106,6 +106,8 @@
   (SDMMC_FLAG_TRANDONE | SDMMC_FLAG_DATTMO | SDMMC_FLAG_TRANERR |           \
    SDMMC_FLAG_FIFO_OV)
 
+  #define SDIO_WATCHDOG_TIMEOUT_MS  5000
+
 /*===========================================================================*/
 /* Driver exported variables.                                                */
 /*===========================================================================*/
@@ -249,14 +251,19 @@ static bool sdc_lld_prepare_read_bytes(SDCDriver *sdcp,
 
 /**
  * @brief   Wait end of data transaction and performs finalizes.
+ * @note    With watchdog timeout for stuck-thread diagnosis.
  */
 static bool sdc_lld_wait_transaction_end(SDCDriver *sdcp, uint32_t n,
                                          uint32_t *resp) {
+  sysinterval_t timeout = OSAL_MS2I(SDIO_WATCHDOG_TIMEOUT_MS);
+  msg_t msg = MSG_OK;
 
   osalSysLock();
 
   if (sdcp->sdio->MASK != 0U) {
-    osalThreadSuspendS(&sdcp->thread);
+    msg = osalThreadSuspendTimeoutS(&sdcp->thread, timeout);
+    if(msg != MSG_OK)
+    return HAL_FAILED;
   }
 
   osalSysUnlock();
@@ -267,8 +274,14 @@ static bool sdc_lld_wait_transaction_end(SDCDriver *sdcp, uint32_t n,
   }
 
   /* DATAEND can be raised while the tail of the transfer is still
-     crossing the FIFO, so the counter has to run out first.*/
-  while (sdcp->dma->channel->CNTR > 0U) {
+     crossing the FIFO, so the counter has to run out first.
+     The DMA should finish quickly; if it doesn't something is very
+     wrong and the main watchdog timeout will catch it on the next
+     call. */
+  for (uint32_t spin_count = 0; spin_count < 1000000; spin_count++) {
+    if (sdcp->dma->channel->CNTR == 0U) {
+      break;
+    }
   }
   ch32DmaStreamDisable(sdcp->dma);
 
@@ -506,6 +519,12 @@ static void sdmmc_arm_write(SDCDriver *sdcp, const uint8_t *buf,
 
 /**
  * @brief   Waits for the end of the armed data transfer.
+ * @note    Uses osalThreadSuspendTimeoutS instead of osalThreadSuspendS
+ *          because port_lock() on CH32H417 (PFIC-based RISC-V) disables
+ *          interrupts globally (csrc mstatus.MIE), so ISRs cannot fire
+ *          while the scheduler is running a different thread after
+ *          osalThreadSuspendS. Without the watchdog timeout the thread
+ *          can stay stuck forever.
  */
 static bool sdmmc_wait_data(SDCDriver *sdcp, uint32_t n) {
   uint16_t fg;
@@ -514,7 +533,16 @@ static bool sdmmc_wait_data(SDCDriver *sdcp, uint32_t n) {
   osalSysLock();
 
   if (SDMMC->INT_EN != 0U) {
-    osalThreadSuspendS(&sdcp->thread);
+    msg_t msg = osalThreadSuspendTimeoutS(&sdcp->thread,
+                                          OSAL_MS2I(SDIO_WATCHDOG_TIMEOUT_MS));
+    if (msg == MSG_TIMEOUT) {
+      sdio_wait_timeouts++;
+      fg = SDMMC->INT_FG;
+      SDMMC->INT_EN = 0U;
+      sdcp->errors |= SDC_DATA_TIMEOUT;
+      osalSysUnlock();
+      return HAL_FAILED;
+    }
   }
 
   osalSysUnlock();
