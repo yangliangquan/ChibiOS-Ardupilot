@@ -316,6 +316,9 @@
 #define PORT_RISCV_INTCTX_S9_OFF        40
 #define PORT_RISCV_INTCTX_S10_OFF       44
 #define PORT_RISCV_INTCTX_S11_OFF       48
+/* mstatus lives where the old 3-word padding was, at word 13 (byte 52).
+   The remaining padding shrinks to 2 words to keep the total at 16. */
+#define PORT_RISCV_INTCTX_MSTATUS_OFF   52
 
 /*===========================================================================*/
 /* Assembler support.                                                        */

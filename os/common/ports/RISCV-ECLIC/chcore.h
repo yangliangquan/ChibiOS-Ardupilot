@@ -265,7 +265,10 @@ struct port_extctx {
  * @details This structure represents the inner stack frame during a context
  *          switching.
  * @note    GP and TP are not saved because those are assumed to be immutable
- *          during the system life cycle.
+ *          during the system life cycle. mstatus is saved because the port
+ *          lock uses csrc/csrs mstatus.MIE and _port_switch must not leak a
+ *          stale interrupt-enable bit from the outgoing thread into the
+ *          incoming one.
  */
 struct port_intctx {
   uint32_t ra;
@@ -281,7 +284,8 @@ struct port_intctx {
   uint32_t s9;
   uint32_t s10;
   uint32_t s11;
-  uint32_t padding[3];
+  uint32_t mstatus;
+  uint32_t padding[2];
 #if PORT_RISCV_USE_FPU
   uint32_t fs0;
   uint32_t fs1;
@@ -341,6 +345,8 @@ static_assert(offsetof(struct port_intctx, s0) == PORT_RISCV_INTCTX_S0_OFF,
               "port_intctx.s0 offset mismatch");
 static_assert(offsetof(struct port_intctx, s11) == PORT_RISCV_INTCTX_S11_OFF,
               "port_intctx.s11 offset mismatch");
+static_assert(offsetof(struct port_intctx, mstatus) == PORT_RISCV_INTCTX_MSTATUS_OFF,
+              "port_intctx.mstatus offset mismatch");
 #else
 _Static_assert(sizeof(struct port_extctx) == PORT_RISCV_EXTCTX_SIZE,
                "port_extctx size mismatch");
@@ -382,6 +388,8 @@ _Static_assert(offsetof(struct port_intctx, s0) == PORT_RISCV_INTCTX_S0_OFF,
                "port_intctx.s0 offset mismatch");
 _Static_assert(offsetof(struct port_intctx, s11) == PORT_RISCV_INTCTX_S11_OFF,
                "port_intctx.s11 offset mismatch");
+_Static_assert(offsetof(struct port_intctx, mstatus) == PORT_RISCV_INTCTX_MSTATUS_OFF,
+               "port_intctx.mstatus offset mismatch");
 #endif
 
 /**
@@ -433,11 +441,16 @@ static inline void _port_init_fp_context(struct port_intctx *ctxp) {
  */
 #define PORT_SETUP_CONTEXT(tp, wbase, wtop, pf, arg)                           \
   {                                                                            \
+    uint32_t _mstatus;                                                         \
+    __asm__ volatile("csrr %0, %1"                                             \
+                     : "=r"(_mstatus)                                          \
+                     : "i"(CSR_MSTATUS));                                      \
     (tp)->ctx.sp = (struct port_intctx *)((uint8_t *)(wtop) -                  \
                                           sizeof(struct port_intctx));         \
     (tp)->ctx.sp->ra = (uint32_t)_port_thread_start;                           \
     (tp)->ctx.sp->s0 = (uint32_t)(pf);                                         \
     (tp)->ctx.sp->s1 = (uint32_t)(arg);                                        \
+    (tp)->ctx.sp->mstatus = _mstatus | MSTATUS_MIE;                                          \
     _port_init_fp_context((tp)->ctx.sp);                                       \
   }
 
