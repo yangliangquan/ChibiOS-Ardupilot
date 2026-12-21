@@ -987,8 +987,19 @@ size_t uart_lld_stop_receive(UARTDriver *uartp) {
  */
 __FASTRAMFUNC__ void uart_lld_serve_interrupt(UARTDriver *uartp) {
   USART_TypeDef *u = uartp->usart;
-  uint16_t sr = u->STATR;
-  uint16_t cr1 = u->CTLR1;
+  uint16_t sr;
+  uint16_t cr1;
+
+  /* STM32 USARTv1 LLD compatibility hook: when the firmware installs a
+     global ISR callback (AP_IOMCU io firmware does for the FMU link)
+     the whole interrupt handling is delegated to it.*/
+  if (uartp->config->irq_cb != NULL) {
+    uartp->config->irq_cb(uartp);
+    return;
+  }
+
+  sr = u->STATR;
+  cr1 = u->CTLR1;
 
   /* Error handling: the flags are reset by reading the data register, that
      byte is lost but the error itself compromised it already.*/

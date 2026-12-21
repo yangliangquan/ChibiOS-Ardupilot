@@ -329,6 +329,20 @@ typedef struct hal_uart_config {
   uartecb_t                 rxerr_cb;
   /* End of the mandatory fields.*/
   /**
+   * @brief   Global interrupt callback (STM32 USARTv1 LLD extension).
+   * @details When not @p NULL the whole USART ISR is delegated to this
+   *          callback instead of the default handling, matching the
+   *          irq_cb hook of the ChibiOS STM32 UART LLD used by the
+   *          AP_IOMCU io firmware.
+   */
+  uartcb_t                  irq_cb;
+  /**
+   * @brief   IDLE-line timeout callback.
+   * @details Called from the default ISR path when IDLE is pending and
+   *          IDLEIE is set, mirroring the STM32 LLD timeout_cb.
+   */
+  uartcb_t                  timeout_cb;
+  /**
    * @brief Bit rate.
    */
   uint32_t                  speed;

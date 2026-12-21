@@ -146,20 +146,32 @@ static void serve_interrupt(SerialDriver *sdp) {
   uint32_t sr = u->STATR;
   uint32_t cr1 = u->CTLR1;
   uint32_t errs = 0U;
+  bool rx_event = false;
 
   /* Reception, F1-style sequence: SR read then DATAR read. DATAR is also
      read for IDLE and line errors, those flags are cleared by the SR/DR
-     sequence and would otherwise keep the interrupt asserted forever. */
+     sequence and would otherwise keep the interrupt asserted forever.
+     When RXNEIE is disabled (RX handled by DMA) do not read DATAR for
+     RXNE: the DMA engine owns the data and reading DATAR would steal the
+     byte from it. */
   if ((sr & (USART_STATR_RXNE | USART_STATR_IDLE | USART_STATR_ORE |
              USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U) {
-    uint16_t data = (uint16_t)u->DATAR;
+    const bool rxne_irq = ((cr1 & USART_CTLR1_RXNEIE) != 0U) &&
+                          ((sr & USART_STATR_RXNE) != 0U);
+    const bool idle_or_err = (sr & (USART_STATR_IDLE | USART_STATR_ORE |
+                                    USART_STATR_FE | USART_STATR_NE |
+                                    USART_STATR_PE)) != 0U;
+    if (rxne_irq || idle_or_err) {
+      uint16_t data = (uint16_t)u->DATAR;
 
-    if ((sr & USART_STATR_RXNE) != 0U) {
-      osalSysLockFromISR();
-      if (iqPutI(&sdp->iqueue, (msg_t)data) < MSG_OK) {
-        errs |= SD_OVERRUN_ERROR;
+      if (rxne_irq) {
+        osalSysLockFromISR();
+        if (iqPutI(&sdp->iqueue, (msg_t)data) < MSG_OK) {
+          errs |= SD_OVERRUN_ERROR;
+        }
+        osalSysUnlockFromISR();
       }
-      osalSysUnlockFromISR();
+      rx_event = true;
     }
   }
   /* Transmission, buffer empty. */
@@ -204,7 +216,13 @@ static void serve_interrupt(SerialDriver *sdp) {
 
   u->CTLR1 = cr1;
 
-  _serial_irq_code(sdp);
+  /* Only invoke the upper layer hook on reception/idle/error events.
+     Calling it for TXE/TC interrupts makes the AP_HAL RX-DMA callback
+     disable RX DMA right after transmitting a request, dropping the
+     reply bytes that arrive before the next 1ms RX tick restarts DMA. */
+  if (rx_event) {
+    _serial_irq_code(sdp);
+  }
 
   if (errs != 0U) {
     osalSysLockFromISR();
