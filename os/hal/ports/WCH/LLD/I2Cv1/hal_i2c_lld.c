@@ -333,6 +333,19 @@ void i2c_lld_stop(I2CDriver *i2cp) {
 void i2c_lld_soft_stop(I2CDriver *i2cp) {
 
   abort_transfer(i2cp);
+
+  /* Release the DMA streams on every soft stop, as the STM32 I2C LLD does.
+     AP_HAL only calls i2cStart()/i2cSoftStop() around each transfer, so
+     keeping the streams allocated here leaks two of the 16 DMA streams for
+     every bus that is used and starves the SPI/IMU DMA allocations. */
+  if (i2cp->dmarx != NULL) {
+    ch32DmaStreamFreeI(i2cp->dmarx);
+    i2cp->dmarx = NULL;
+  }
+  if (i2cp->dmatx != NULL) {
+    ch32DmaStreamFreeI(i2cp->dmatx);
+    i2cp->dmatx = NULL;
+  }
 }
 
 /**
