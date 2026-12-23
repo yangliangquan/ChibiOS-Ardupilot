@@ -168,17 +168,27 @@ static void i2c_dma_isr(void *p, uint32_t flags) {
  */
 static msg_t dma_setup(I2CDriver *i2cp) {
   uint32_t rxreq, txreq, prio;
+  uint32_t rxstream = CH32_DMA_STREAM_ID_ANY;
+  uint32_t txstream = CH32_DMA_STREAM_ID_ANY;
 
   if (i2cp->i2c == I2C1) {
     rxreq = CH32_DMAMUX_I2C1_RX;
     txreq = CH32_DMAMUX_I2C1_TX;
     prio  = CH32H417_I2C_I2C1_DMA_PRIORITY;
+#if defined(STM32_I2C_I2C1_RX_DMA_STREAM)
+    rxstream = STM32_I2C_I2C1_RX_DMA_STREAM;
+    txstream = STM32_I2C_I2C1_TX_DMA_STREAM;
+#endif
   }
 #if CH32H417_I2C_USE_I2C2
   else if (i2cp->i2c == I2C2) {
     rxreq = CH32_DMAMUX_I2C2_RX;
     txreq = CH32_DMAMUX_I2C2_TX;
     prio  = CH32H417_I2C_I2C2_DMA_PRIORITY;
+#if defined(STM32_I2C_I2C2_RX_DMA_STREAM)
+    rxstream = STM32_I2C_I2C2_RX_DMA_STREAM;
+    txstream = STM32_I2C_I2C2_TX_DMA_STREAM;
+#endif
   }
 #endif
 #if CH32H417_I2C_USE_I2C3
@@ -186,6 +196,10 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C3_RX;
     txreq = CH32_DMAMUX_I2C3_TX;
     prio  = CH32H417_I2C_I2C3_DMA_PRIORITY;
+#if defined(STM32_I2C_I2C3_RX_DMA_STREAM)
+    rxstream = STM32_I2C_I2C3_RX_DMA_STREAM;
+    txstream = STM32_I2C_I2C3_TX_DMA_STREAM;
+#endif
   }
 #endif
 #if CH32H417_I2C_USE_I2C4
@@ -193,6 +207,10 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C4_RX;
     txreq = CH32_DMAMUX_I2C4_TX;
     prio  = CH32H417_I2C_I2C4_DMA_PRIORITY;
+#if defined(STM32_I2C_I2C4_RX_DMA_STREAM)
+    rxstream = STM32_I2C_I2C4_RX_DMA_STREAM;
+    txstream = STM32_I2C_I2C4_TX_DMA_STREAM;
+#endif
   }
 #endif
   else {
@@ -200,16 +218,14 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     return MSG_RESET;
   }
   if (i2cp->dmarx == NULL) {
-    i2cp->dmarx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio,
-                                      i2c_dma_isr, i2cp);
+    i2cp->dmarx = dmaStreamAllocI(rxstream, prio, i2c_dma_isr, i2cp);
     osalDbgAssert(i2cp->dmarx != NULL, "I2C RX DMA channel not available");
     if (i2cp->dmarx == NULL) {
       return MSG_RESET;
     }
   }
   if (i2cp->dmatx == NULL) {
-    i2cp->dmatx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, prio,
-                                      i2c_dma_isr, i2cp);
+    i2cp->dmatx = dmaStreamAllocI(txstream, prio, i2c_dma_isr, i2cp);
     osalDbgAssert(i2cp->dmatx != NULL, "I2C TX DMA channel not available");
     if (i2cp->dmatx == NULL) {
       ch32DmaStreamFreeI(i2cp->dmarx);

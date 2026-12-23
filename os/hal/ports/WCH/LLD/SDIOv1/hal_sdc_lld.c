@@ -258,12 +258,18 @@ static bool sdc_lld_wait_transaction_end(SDCDriver *sdcp, uint32_t n,
   sysinterval_t timeout = OSAL_MS2I(SDIO_WATCHDOG_TIMEOUT_MS);
   msg_t msg = MSG_OK;
 
+  if (sdcp->dma == NULL) {
+    return HAL_FAILED;
+  }
+
   osalSysLock();
 
   if (sdcp->sdio->MASK != 0U) {
     msg = osalThreadSuspendTimeoutS(&sdcp->thread, timeout);
-    if(msg != MSG_OK)
-    return HAL_FAILED;
+    if(msg != MSG_OK) {
+      osalSysUnlock();
+      return HAL_FAILED;
+    }
   }
 
   osalSysUnlock();
@@ -327,7 +333,9 @@ static void sdc_lld_error_cleanup(SDCDriver *sdcp,
                                   uint32_t *resp) {
   uint32_t sta;
 
-  ch32DmaStreamDisable(sdcp->dma);
+  if (sdcp->dma != NULL) {
+    ch32DmaStreamDisable(sdcp->dma);
+  }
 
   sta                = sdcp->sdio->STA;
   sdcp->sdio->ICR   = sta;
@@ -714,14 +722,22 @@ void sdc_lld_start(SDCDriver *sdcp) {
   if (sdcp->state == BLK_STOP) {
     RCC_HB2PeriphClockCmd(RCC_HB2Periph_SDIO, ENABLE);
 
-    /* First activation: dynamically allocated channel routed to the
-       SDIO FIFO, the direction is selected per transfer.*/
-    sdcp->dma = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
-                                    CH32H417_SDC_SDIO_DMA_PRIORITY,
-                                    NULL, NULL);
+    /* First activation: channel routed to the SDIO FIFO, the direction
+       is selected per transfer.*/
+#if defined(STM32_SDC_SDIO_DMA_STREAM)
+    sdcp->dma = dmaStreamAllocI(STM32_SDC_SDIO_DMA_STREAM,
+                                CH32H417_SDC_SDIO_DMA_PRIORITY,
+                                NULL, NULL);
+#else
+    sdcp->dma = dmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
+                                CH32H417_SDC_SDIO_DMA_PRIORITY,
+                                NULL, NULL);
+#endif
     osalDbgAssert(sdcp->dma != NULL, "unable to allocate stream");
-    ch32DmaStreamSetRequest(sdcp->dma, CH32_DMAMUX_SDIO);
-    ch32DmaStreamSetPeripheral(sdcp->dma, &sdcp->sdio->FIFO);
+    if (sdcp->dma != NULL) {
+      ch32DmaStreamSetRequest(sdcp->dma, CH32_DMAMUX_SDIO);
+      ch32DmaStreamSetPeripheral(sdcp->dma, &sdcp->sdio->FIFO);
+    }
     sdcp->dmamode = CH32_DMA_CFGR_PL(CH32H417_SDC_SDIO_DMA_PRIORITY) |
                     CH32_DMA_CFGR_PSIZE_WORD | CH32_DMA_CFGR_MSIZE_WORD |
                     CH32_DMA_CFGR_MINC;

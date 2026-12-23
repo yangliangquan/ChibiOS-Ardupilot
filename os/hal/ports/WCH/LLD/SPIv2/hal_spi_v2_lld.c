@@ -202,17 +202,17 @@ static void spi_lld_serve_tx_interrupt(SPIDriver *spip, uint32_t flags) {
 static msg_t spi_lld_get_dma(SPIDriver *spip, uint32_t rxstream,
                              uint32_t txstream, uint32_t priority) {
 
-  spip->dmarx = ch32DmaStreamAllocI(rxstream, priority,
-                                    (ch32_dmaisr_t)spi_lld_serve_rx_interrupt,
-                                    (void *)spip);
+  spip->dmarx = dmaStreamAllocI(rxstream, priority,
+                                (ch32_dmaisr_t)spi_lld_serve_rx_interrupt,
+                                (void *)spip);
   osalDbgAssert(spip->dmarx != NULL, "SPI RX DMA channel not available");
   if (spip->dmarx == NULL) {
     return HAL_RET_NO_RESOURCE;
   }
 
-  spip->dmatx = ch32DmaStreamAllocI(txstream, priority,
-                                    (ch32_dmaisr_t)spi_lld_serve_tx_interrupt,
-                                    (void *)spip);
+  spip->dmatx = dmaStreamAllocI(txstream, priority,
+                                (ch32_dmaisr_t)spi_lld_serve_tx_interrupt,
+                                (void *)spip);
   osalDbgAssert(spip->dmatx != NULL, "SPI TX DMA channel not available");
   if (spip->dmatx == NULL) {
     ch32DmaStreamFreeI(spip->dmarx);
@@ -315,8 +315,8 @@ msg_t spi_lld_start(SPIDriver *spip) {
   if (spip->state == SPI_STOP) {
     /* First activation, DMA channels allocation and routing.*/
     if (spip->spi == SPI1) {
-      msg = spi_lld_get_dma(spip, CH32_DMA_STREAM_ID_ANY,
-                            CH32_DMA_STREAM_ID_ANY,
+      msg = spi_lld_get_dma(spip, CH32_SPI1_RX_DMA_STREAM,
+                            CH32_SPI1_TX_DMA_STREAM,
                             CH32H417_SPI_SPI1_DMA_PRIORITY);
       if (msg != HAL_RET_SUCCESS) {
         return msg;
@@ -326,8 +326,8 @@ msg_t spi_lld_start(SPIDriver *spip) {
     }
 #if CH32H417_SPI_USE_SPI2
     else if (spip->spi == SPI2) {
-      msg = spi_lld_get_dma(spip, CH32_DMA_STREAM_ID_ANY,
-                            CH32_DMA_STREAM_ID_ANY,
+      msg = spi_lld_get_dma(spip, CH32_SPI2_RX_DMA_STREAM,
+                            CH32_SPI2_TX_DMA_STREAM,
                             CH32H417_SPI_SPI2_DMA_PRIORITY);
       if (msg != HAL_RET_SUCCESS) {
         return msg;
@@ -338,8 +338,8 @@ msg_t spi_lld_start(SPIDriver *spip) {
 #endif
 #if CH32H417_SPI_USE_SPI3
     else if (spip->spi == SPI3) {
-      msg = spi_lld_get_dma(spip, CH32_DMA_STREAM_ID_ANY,
-                            CH32_DMA_STREAM_ID_ANY,
+      msg = spi_lld_get_dma(spip, CH32_SPI3_RX_DMA_STREAM,
+                            CH32_SPI3_TX_DMA_STREAM,
                             CH32H417_SPI_SPI3_DMA_PRIORITY);
       if (msg != HAL_RET_SUCCESS) {
         return msg;
@@ -350,8 +350,8 @@ msg_t spi_lld_start(SPIDriver *spip) {
 #endif
 #if CH32H417_SPI_USE_SPI4
     else if (spip->spi == SPI4) {
-      msg = spi_lld_get_dma(spip, CH32_DMA_STREAM_ID_ANY,
-                            CH32_DMA_STREAM_ID_ANY,
+      msg = spi_lld_get_dma(spip, CH32_SPI4_RX_DMA_STREAM,
+                            CH32_SPI4_TX_DMA_STREAM,
                             CH32H417_SPI_SPI4_DMA_PRIORITY);
       if (msg != HAL_RET_SUCCESS) {
         return msg;

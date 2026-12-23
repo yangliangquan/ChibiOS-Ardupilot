@@ -401,7 +401,9 @@ void wspi_lld_start(WSPIDriver *wspip) {
                                        (ch32_dmaisr_t)wspi_lld_serve_dma_interrupt,
                                        (void *)wspip);
       osalDbgAssert(wspip->dma != NULL, "unable to allocate stream");
-      ch32DmaStreamSetRequest(wspip->dma, CH32_DMAMUX_QSPI1);
+      if (wspip->dma != NULL) {
+        ch32DmaStreamSetRequest(wspip->dma, CH32_DMAMUX_QSPI1);
+      }
     }
 #endif
 #if (CH32H417_WSPI_USE_QSPI2 == TRUE)
@@ -412,11 +414,15 @@ void wspi_lld_start(WSPIDriver *wspip) {
                                        (ch32_dmaisr_t)wspi_lld_serve_dma_interrupt,
                                        (void *)wspip);
       osalDbgAssert(wspip->dma != NULL, "unable to allocate stream");
-      ch32DmaStreamSetRequest(wspip->dma, CH32_DMAMUX_QSPI2);
+      if (wspip->dma != NULL) {
+        ch32DmaStreamSetRequest(wspip->dma, CH32_DMAMUX_QSPI2);
+      }
     }
 #endif
     /* The peripheral address is fixed for the lifetime of the channel. */
-    ch32DmaStreamSetPeripheral(wspip->dma, &wspip->qspi->DR);
+    if (wspip->dma != NULL) {
+      ch32DmaStreamSetPeripheral(wspip->dma, &wspip->qspi->DR);
+    }
 
     q->CR = 0U;
   }

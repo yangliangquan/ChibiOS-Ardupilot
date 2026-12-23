@@ -181,10 +181,17 @@ msg_t adc_lld_start(ADCDriver *adcp) {
      routing is persistent for the lifetime of the driver.*/
   if (adcp->dmastp == NULL) {
     if (adcp->adc == ADC1) {
-      adcp->dmastp = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
-                                         CH32H417_ADC_ADC1_DMA_PRIORITY,
-                                         (ch32_dmaisr_t)adc_lld_serve_interrupt,
-                                         (void *)adcp);
+#if defined(STM32_ADC_ADC1_DMA_STREAM)
+      adcp->dmastp = dmaStreamAllocI(STM32_ADC_ADC1_DMA_STREAM,
+                                     CH32H417_ADC_ADC1_DMA_PRIORITY,
+                                     (ch32_dmaisr_t)adc_lld_serve_interrupt,
+                                     (void *)adcp);
+#else
+      adcp->dmastp = dmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
+                                     CH32H417_ADC_ADC1_DMA_PRIORITY,
+                                     (ch32_dmaisr_t)adc_lld_serve_interrupt,
+                                     (void *)adcp);
+#endif
       osalDbgAssert(adcp->dmastp != NULL, "ADC1 DMA channel not available");
       if (adcp->dmastp == NULL) {
         return HAL_RET_NO_RESOURCE;
@@ -192,10 +199,17 @@ msg_t adc_lld_start(ADCDriver *adcp) {
       ch32DmaStreamSetRequest(adcp->dmastp, CH32_DMAMUX_ADC1);
     }
     else {
-      adcp->dmastp = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
-                                         CH32H417_ADC_ADC2_DMA_PRIORITY,
-                                         (ch32_dmaisr_t)adc_lld_serve_interrupt,
-                                         (void *)adcp);
+#if defined(STM32_ADC_ADC2_DMA_STREAM)
+      adcp->dmastp = dmaStreamAllocI(STM32_ADC_ADC2_DMA_STREAM,
+                                     CH32H417_ADC_ADC2_DMA_PRIORITY,
+                                     (ch32_dmaisr_t)adc_lld_serve_interrupt,
+                                     (void *)adcp);
+#else
+      adcp->dmastp = dmaStreamAllocI(CH32_DMA_STREAM_ID_ANY,
+                                     CH32H417_ADC_ADC2_DMA_PRIORITY,
+                                     (ch32_dmaisr_t)adc_lld_serve_interrupt,
+                                     (void *)adcp);
+#endif
       osalDbgAssert(adcp->dmastp != NULL, "ADC2 DMA channel not available");
       if (adcp->dmastp == NULL) {
         return HAL_RET_NO_RESOURCE;

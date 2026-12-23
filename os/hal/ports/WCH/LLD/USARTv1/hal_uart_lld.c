@@ -304,6 +304,84 @@ static void unit_priorities(USART_TypeDef *u, uint32_t *irqprio,
 }
 
 /**
+ * @brief   Selects the DMA streams assigned by dma_resolver for a unit.
+ * @details Falls back to any stream when the board has no assignment.
+ *
+ * @param[in] u         pointer to the USART registers block
+ * @param[out] rxstream receive stream id
+ * @param[out] txstream transmit stream id
+ */
+static void unit_dma_streams(USART_TypeDef *u, uint32_t *rxstream,
+                             uint32_t *txstream) {
+
+  *rxstream = CH32_DMA_STREAM_ID_ANY;
+  *txstream = CH32_DMA_STREAM_ID_ANY;
+
+  if (u == USART1) {
+#if defined(STM32_UART_USART1_RX_DMA_STREAM) && defined(STM32_UART_USART1_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART1_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART1_TX_DMA_STREAM;
+#endif
+  }
+#if CH32H417_UART_USE_USART2 == TRUE
+  else if (u == USART2) {
+#if defined(STM32_UART_USART2_RX_DMA_STREAM) && defined(STM32_UART_USART2_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART2_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART2_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART3 == TRUE
+  else if (u == USART3) {
+#if defined(STM32_UART_USART3_RX_DMA_STREAM) && defined(STM32_UART_USART3_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART3_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART3_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART4 == TRUE
+  else if (u == USART4) {
+#if defined(STM32_UART_USART4_RX_DMA_STREAM) && defined(STM32_UART_USART4_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART4_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART4_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART5 == TRUE
+  else if (u == USART5) {
+#if defined(STM32_UART_USART5_RX_DMA_STREAM) && defined(STM32_UART_USART5_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART5_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART5_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART6 == TRUE
+  else if (u == USART6) {
+#if defined(STM32_UART_USART6_RX_DMA_STREAM) && defined(STM32_UART_USART6_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART6_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART6_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART7 == TRUE
+  else if (u == USART7) {
+#if defined(STM32_UART_USART7_RX_DMA_STREAM) && defined(STM32_UART_USART7_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART7_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART7_TX_DMA_STREAM;
+#endif
+  }
+#endif
+#if CH32H417_UART_USE_USART8 == TRUE
+  else if (u == USART8) {
+#if defined(STM32_UART_USART8_RX_DMA_STREAM) && defined(STM32_UART_USART8_TX_DMA_STREAM)
+    *rxstream = STM32_UART_USART8_RX_DMA_STREAM;
+    *txstream = STM32_UART_USART8_TX_DMA_STREAM;
+#endif
+  }
+#endif
+}
+
+/**
  * @brief   Routes the DMAMUX request of the channels of a unit.
  *
  * @param[in] u         pointer to the USART registers block
@@ -784,26 +862,29 @@ void uart_lld_init(void) {
 msg_t uart_lld_start(UARTDriver *uartp) {
   uint32_t irqprio;
   uint32_t dmaprio;
+  uint32_t rxstream;
+  uint32_t txstream;
 
   osalDbgAssert(uartp->config->speed > 0U, "zero baud rate");
 
   unit_priorities(uartp->usart, &irqprio, &dmaprio);
+  unit_dma_streams(uartp->usart, &rxstream, &txstream);
 
   if (uartp->state == UART_STOP) {
 
     /* First activation, channels taken from the free pool and routed onto
        the peripheral requests.*/
-    uartp->dmarx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, dmaprio,
-                                       (ch32_dmaisr_t)uart_lld_serve_rx_end_irq,
-                                       (void *)uartp);
+    uartp->dmarx = dmaStreamAllocI(rxstream, dmaprio,
+                                   (ch32_dmaisr_t)uart_lld_serve_rx_end_irq,
+                                   (void *)uartp);
     osalDbgAssert(uartp->dmarx != NULL, "UART RX DMA channel not available");
     if (uartp->dmarx == NULL) {
       return HAL_RET_NO_RESOURCE;
     }
 
-    uartp->dmatx = ch32DmaStreamAllocI(CH32_DMA_STREAM_ID_ANY, dmaprio,
-                                       (ch32_dmaisr_t)uart_lld_serve_tx_end_irq,
-                                       (void *)uartp);
+    uartp->dmatx = dmaStreamAllocI(txstream, dmaprio,
+                                   (ch32_dmaisr_t)uart_lld_serve_tx_end_irq,
+                                   (void *)uartp);
     osalDbgAssert(uartp->dmatx != NULL, "UART TX DMA channel not available");
     if (uartp->dmatx == NULL) {
       ch32DmaStreamFreeI(uartp->dmarx);
