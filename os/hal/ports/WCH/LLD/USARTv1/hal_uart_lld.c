@@ -318,64 +318,64 @@ static void unit_dma_streams(USART_TypeDef *u, uint32_t *rxstream,
   *txstream = CH32_DMA_STREAM_ID_ANY;
 
   if (u == USART1) {
-#if defined(STM32_UART_USART1_RX_DMA_STREAM) && defined(STM32_UART_USART1_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART1_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART1_TX_DMA_STREAM;
+#if defined(CH32_USART1_RX_DMA_STREAM) && defined(CH32_USART1_TX_DMA_STREAM)
+    *rxstream = CH32_USART1_RX_DMA_STREAM;
+    *txstream = CH32_USART1_TX_DMA_STREAM;
 #endif
   }
 #if CH32H417_UART_USE_USART2 == TRUE
   else if (u == USART2) {
-#if defined(STM32_UART_USART2_RX_DMA_STREAM) && defined(STM32_UART_USART2_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART2_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART2_TX_DMA_STREAM;
+#if defined(CH32_USART2_RX_DMA_STREAM) && defined(CH32_USART2_TX_DMA_STREAM)
+    *rxstream = CH32_USART2_RX_DMA_STREAM;
+    *txstream = CH32_USART2_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART3 == TRUE
   else if (u == USART3) {
-#if defined(STM32_UART_USART3_RX_DMA_STREAM) && defined(STM32_UART_USART3_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART3_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART3_TX_DMA_STREAM;
+#if defined(CH32_USART3_RX_DMA_STREAM) && defined(CH32_USART3_TX_DMA_STREAM)
+    *rxstream = CH32_USART3_RX_DMA_STREAM;
+    *txstream = CH32_USART3_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART4 == TRUE
   else if (u == USART4) {
-#if defined(STM32_UART_USART4_RX_DMA_STREAM) && defined(STM32_UART_USART4_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART4_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART4_TX_DMA_STREAM;
+#if defined(CH32_USART4_RX_DMA_STREAM) && defined(CH32_USART4_TX_DMA_STREAM)
+    *rxstream = CH32_USART4_RX_DMA_STREAM;
+    *txstream = CH32_USART4_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART5 == TRUE
   else if (u == USART5) {
-#if defined(STM32_UART_USART5_RX_DMA_STREAM) && defined(STM32_UART_USART5_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART5_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART5_TX_DMA_STREAM;
+#if defined(CH32_USART5_RX_DMA_STREAM) && defined(CH32_USART5_TX_DMA_STREAM)
+    *rxstream = CH32_USART5_RX_DMA_STREAM;
+    *txstream = CH32_USART5_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART6 == TRUE
   else if (u == USART6) {
-#if defined(STM32_UART_USART6_RX_DMA_STREAM) && defined(STM32_UART_USART6_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART6_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART6_TX_DMA_STREAM;
+#if defined(CH32_USART6_RX_DMA_STREAM) && defined(CH32_USART6_TX_DMA_STREAM)
+    *rxstream = CH32_USART6_RX_DMA_STREAM;
+    *txstream = CH32_USART6_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART7 == TRUE
   else if (u == USART7) {
-#if defined(STM32_UART_USART7_RX_DMA_STREAM) && defined(STM32_UART_USART7_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART7_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART7_TX_DMA_STREAM;
+#if defined(CH32_USART7_RX_DMA_STREAM) && defined(CH32_USART7_TX_DMA_STREAM)
+    *rxstream = CH32_USART7_RX_DMA_STREAM;
+    *txstream = CH32_USART7_TX_DMA_STREAM;
 #endif
   }
 #endif
 #if CH32H417_UART_USE_USART8 == TRUE
   else if (u == USART8) {
-#if defined(STM32_UART_USART8_RX_DMA_STREAM) && defined(STM32_UART_USART8_TX_DMA_STREAM)
-    *rxstream = STM32_UART_USART8_RX_DMA_STREAM;
-    *txstream = STM32_UART_USART8_TX_DMA_STREAM;
+#if defined(CH32_USART8_RX_DMA_STREAM) && defined(CH32_USART8_TX_DMA_STREAM)
+    *rxstream = CH32_USART8_RX_DMA_STREAM;
+    *txstream = CH32_USART8_TX_DMA_STREAM;
 #endif
   }
 #endif

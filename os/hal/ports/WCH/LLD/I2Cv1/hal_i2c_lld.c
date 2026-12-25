@@ -161,8 +161,9 @@ static void i2c_dma_isr(void *p, uint32_t flags) {
 
 /**
  * @brief   Allocates and routes the DMA channels of an I2C unit.
- * @details Both channels are taken from the free pool, the RX and TX request
- *          are then routed onto whatever was handed out.
+ * @details Uses the resolver-assigned channels when CH32_*_DMA_STREAM macros
+ *          are present, otherwise takes both channels from the free pool. The
+ *          RX and TX request are then routed onto the allocated channels.
  *
  * @return              MSG_OK or MSG_RESET.
  */
@@ -175,9 +176,9 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C1_RX;
     txreq = CH32_DMAMUX_I2C1_TX;
     prio  = CH32H417_I2C_I2C1_DMA_PRIORITY;
-#if defined(STM32_I2C_I2C1_RX_DMA_STREAM)
-    rxstream = STM32_I2C_I2C1_RX_DMA_STREAM;
-    txstream = STM32_I2C_I2C1_TX_DMA_STREAM;
+#if defined(CH32_I2C1_RX_DMA_STREAM) && defined(CH32_I2C1_TX_DMA_STREAM)
+    rxstream = CH32_I2C1_RX_DMA_STREAM;
+    txstream = CH32_I2C1_TX_DMA_STREAM;
 #endif
   }
 #if CH32H417_I2C_USE_I2C2
@@ -185,9 +186,9 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C2_RX;
     txreq = CH32_DMAMUX_I2C2_TX;
     prio  = CH32H417_I2C_I2C2_DMA_PRIORITY;
-#if defined(STM32_I2C_I2C2_RX_DMA_STREAM)
-    rxstream = STM32_I2C_I2C2_RX_DMA_STREAM;
-    txstream = STM32_I2C_I2C2_TX_DMA_STREAM;
+#if defined(CH32_I2C2_RX_DMA_STREAM) && defined(CH32_I2C2_TX_DMA_STREAM)
+    rxstream = CH32_I2C2_RX_DMA_STREAM;
+    txstream = CH32_I2C2_TX_DMA_STREAM;
 #endif
   }
 #endif
@@ -196,9 +197,9 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C3_RX;
     txreq = CH32_DMAMUX_I2C3_TX;
     prio  = CH32H417_I2C_I2C3_DMA_PRIORITY;
-#if defined(STM32_I2C_I2C3_RX_DMA_STREAM)
-    rxstream = STM32_I2C_I2C3_RX_DMA_STREAM;
-    txstream = STM32_I2C_I2C3_TX_DMA_STREAM;
+#if defined(CH32_I2C3_RX_DMA_STREAM) && defined(CH32_I2C3_TX_DMA_STREAM)
+    rxstream = CH32_I2C3_RX_DMA_STREAM;
+    txstream = CH32_I2C3_TX_DMA_STREAM;
 #endif
   }
 #endif
@@ -207,9 +208,9 @@ static msg_t dma_setup(I2CDriver *i2cp) {
     rxreq = CH32_DMAMUX_I2C4_RX;
     txreq = CH32_DMAMUX_I2C4_TX;
     prio  = CH32H417_I2C_I2C4_DMA_PRIORITY;
-#if defined(STM32_I2C_I2C4_RX_DMA_STREAM)
-    rxstream = STM32_I2C_I2C4_RX_DMA_STREAM;
-    txstream = STM32_I2C_I2C4_TX_DMA_STREAM;
+#if defined(CH32_I2C4_RX_DMA_STREAM) && defined(CH32_I2C4_TX_DMA_STREAM)
+    rxstream = CH32_I2C4_RX_DMA_STREAM;
+    txstream = CH32_I2C4_TX_DMA_STREAM;
 #endif
   }
 #endif

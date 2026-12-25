@@ -86,6 +86,11 @@
 /* End-of-transfer sources that release the waiting thread (SDIO). */
 #define CH32_SDIO_STA_DONE_MASK               SDIO_FLAG_DATAEND
 
+/* Command-phase completion/error sources for the interrupt-driven wait. */
+#define CH32_SDIO_STA_CMD_MASK                                                \
+  (SDIO_FLAG_CMDREND | SDIO_FLAG_CMDSENT | SDIO_FLAG_CTIMEOUT |               \
+   SDIO_FLAG_CCRCFAIL)
+
 /* SDMMC CMD_SET fields (RM 33.3.2). */
 #define CH32_SDMMC_CMDIDX(n)                  ((uint16_t)((n) & 0x3FU))
 #define CH32_SDMMC_RPTY_136                   ((uint16_t)0x0100)
@@ -106,7 +111,8 @@
   (SDMMC_FLAG_TRANDONE | SDMMC_FLAG_DATTMO | SDMMC_FLAG_TRANERR |           \
    SDMMC_FLAG_FIFO_OV)
 
-  #define SDIO_WATCHDOG_TIMEOUT_MS  5000
+  #define SDIO_WATCHDOG_TIMEOUT_MS  1000
+  #define SDIO_CMD_TIMEOUT_MS       10
 
 /*===========================================================================*/
 /* Driver exported variables.                                                */
@@ -135,6 +141,36 @@ static const SDCConfig sdc_default_cfg = {
 /*===========================================================================*/
 
 #if (CH32H417_SDC_USE_SDIO == TRUE) || defined(__DOXYGEN__)
+
+/**
+ * @brief   Waits for an SDIO status flag with a bounded timeout.
+ * @note    The previous unbounded busy waits could starve the whole
+ *          system if the card stopped responding (e.g. brown-out during
+ *          a write/fsync).  Return failure instead of spinning forever.
+ */
+static bool sdc_lld_wait_sta(SDCDriver *sdcp, uint32_t mask,
+                             uint32_t *sta_out) {
+  uint32_t saved_mask;
+  msg_t msg;
+
+  osalSysLock();
+  saved_mask = sdcp->sdio->MASK;
+  sdcp->sdio->ICR  = mask;
+  sdcp->sdio->MASK = mask & CH32_SDIO_STA_CMD_MASK;
+  if ((sdcp->sdio->STA & mask) == 0U) {
+    msg = osalThreadSuspendTimeoutS(&sdcp->thread,
+                                    OSAL_MS2I(SDIO_CMD_TIMEOUT_MS));
+  }
+  else {
+    msg = MSG_OK;
+  }
+  *sta_out = sdcp->sdio->STA;
+  sdcp->sdio->ICR = (*sta_out) & CH32_SDIO_STA_CMD_MASK;
+  sdcp->sdio->MASK = saved_mask;
+  osalSysUnlock();
+
+  return (msg == MSG_OK) && ((*sta_out & mask) != 0U);
+}
 
 /**
  * @brief   Calculates a CLKCR divider for the specified card frequency.
@@ -266,7 +302,11 @@ static bool sdc_lld_wait_transaction_end(SDCDriver *sdcp, uint32_t n,
 
   if (sdcp->sdio->MASK != 0U) {
     msg = osalThreadSuspendTimeoutS(&sdcp->thread, timeout);
-    if(msg != MSG_OK) {
+    if (msg != MSG_OK) {
+      sdcp->sdio->MASK  = 0U;
+      sdcp->sdio->DCTRL = 0U;
+      sdcp->errors |= SDC_DATA_TIMEOUT;
+      ch32DmaStreamDisable(sdcp->dma);
       osalSysUnlock();
       return HAL_FAILED;
     }
@@ -275,21 +315,31 @@ static bool sdc_lld_wait_transaction_end(SDCDriver *sdcp, uint32_t n,
   osalSysUnlock();
 
   if ((sdcp->sdio->STA & SDIO_FLAG_DATAEND) == 0U) {
+    sdcp->sdio->MASK  = 0U;
+    sdcp->sdio->DCTRL = 0U;
     ch32DmaStreamDisable(sdcp->dma);
     return HAL_FAILED;
   }
 
   /* DATAEND can be raised while the tail of the transfer is still
-     crossing the FIFO, so the counter has to run out first.
-     The DMA should finish quickly; if it doesn't something is very
-     wrong and the main watchdog timeout will catch it on the next
-     call. */
-  for (uint32_t spin_count = 0; spin_count < 1000000; spin_count++) {
+     crossing the FIFO, so the counter has to run out first.  Bound the
+     wait: if the DMA never drains the FIFO the card/controller is in a
+     bad state and we must fail the transfer rather than spin forever. */
+  bool dma_done = false;
+  for (uint32_t spin_count = 0; spin_count < 10000U; spin_count++) {
     if (sdcp->dma->channel->CNTR == 0U) {
+      dma_done = true;
       break;
     }
   }
   ch32DmaStreamDisable(sdcp->dma);
+
+  if (!dma_done) {
+    sdcp->sdio->MASK  = 0U;
+    sdcp->sdio->DCTRL = 0U;
+    sdcp->errors |= SDC_DATA_TIMEOUT;
+    return HAL_FAILED;
+  }
 
   sdcp->sdio->DCTRL = 0U;
   sdcp->sdio->ICR   = CH32_SDIO_ICR_ALL_FLAGS;
@@ -643,9 +693,12 @@ OSAL_IRQ_HANDLER(SDIO_IRQHandler) {
 
   osalSysLockFromISR();
 
-  if ((sta & (CH32_SDIO_STA_ERROR_MASK | CH32_SDIO_STA_DONE_MASK)) != 0U) {
+  if ((sta & (CH32_SDIO_STA_ERROR_MASK | CH32_SDIO_STA_DONE_MASK |
+              CH32_SDIO_STA_CMD_MASK)) != 0U) {
     SDIO->MASK = 0U;
-    osalThreadResumeI(&SDCD1.thread, MSG_OK);
+    if (SDCD1.thread != NULL) {
+      osalThreadResumeI(&SDCD1.thread, MSG_OK);
+    }
   }
 
   osalSysUnlockFromISR();
@@ -724,8 +777,8 @@ void sdc_lld_start(SDCDriver *sdcp) {
 
     /* First activation: channel routed to the SDIO FIFO, the direction
        is selected per transfer.*/
-#if defined(STM32_SDC_SDIO_DMA_STREAM)
-    sdcp->dma = dmaStreamAllocI(STM32_SDC_SDIO_DMA_STREAM,
+#if defined(CH32_SDC_SDIO_DMA_STREAM)
+    sdcp->dma = dmaStreamAllocI(CH32_SDC_SDIO_DMA_STREAM,
                                 CH32H417_SDC_SDIO_DMA_PRIORITY,
                                 NULL, NULL);
 #else
@@ -936,7 +989,11 @@ void sdc_lld_send_cmd_none(SDCDriver *sdcp, uint8_t cmd, uint32_t arg) {
 #if (CH32H417_SDC_USE_SDIO == TRUE)
   sdcp->sdio->ARG = arg;
   sdcp->sdio->CMD = (uint32_t)cmd | CH32_SDIO_CMD_CPSMEN;
-  while ((sdcp->sdio->STA & SDIO_FLAG_CMDSENT) == 0U) {
+  {
+    uint32_t sta;
+    if (!sdc_lld_wait_sta(sdcp, SDIO_FLAG_CMDSENT, &sta)) {
+      sdcp->errors |= SDC_COMMAND_TIMEOUT;
+    }
   }
   sdcp->sdio->ICR = SDIO_FLAG_CMDSENT;
 #endif
@@ -961,9 +1018,14 @@ bool sdc_lld_send_cmd_short(SDCDriver *sdcp, uint8_t cmd, uint32_t arg,
   sdcp->sdio->ARG = arg;
   sdcp->sdio->CMD = (uint32_t)cmd | CH32_SDIO_CMD_WAITRESP_SHORT |
                     CH32_SDIO_CMD_CPSMEN;
-  while (((sta = sdcp->sdio->STA) & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
-                                     SDIO_FLAG_CCRCFAIL)) == 0U)
-    ;
+  if (!sdc_lld_wait_sta(sdcp,
+                        SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                        SDIO_FLAG_CCRCFAIL, &sta)) {
+    sdcp->errors |= SDC_COMMAND_TIMEOUT;
+    sdcp->sdio->ICR = SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                      SDIO_FLAG_CCRCFAIL | SDIO_FLAG_CMDSENT;
+    return HAL_FAILED;
+  }
   sdcp->sdio->ICR = sta & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
                            SDIO_FLAG_CCRCFAIL);
   if ((sta & SDIO_FLAG_CTIMEOUT) != 0U) {
@@ -993,9 +1055,14 @@ bool sdc_lld_send_cmd_short_crc(SDCDriver *sdcp, uint8_t cmd, uint32_t arg,
   sdcp->sdio->ARG = arg;
   sdcp->sdio->CMD = (uint32_t)cmd | CH32_SDIO_CMD_WAITRESP_SHORT |
                     CH32_SDIO_CMD_CPSMEN;
-  while (((sta = sdcp->sdio->STA) & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
-                                     SDIO_FLAG_CCRCFAIL)) == 0U)
-    ;
+  if (!sdc_lld_wait_sta(sdcp,
+                        SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                        SDIO_FLAG_CCRCFAIL, &sta)) {
+    sdcp->errors |= SDC_COMMAND_TIMEOUT;
+    sdcp->sdio->ICR = SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                      SDIO_FLAG_CCRCFAIL | SDIO_FLAG_CMDSENT;
+    return HAL_FAILED;
+  }
   sdcp->sdio->ICR = sta & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
                            SDIO_FLAG_CCRCFAIL);
   if ((sta & (SDIO_FLAG_CTIMEOUT | SDIO_FLAG_CCRCFAIL)) != 0U) {
@@ -1026,9 +1093,14 @@ bool sdc_lld_send_cmd_long_crc(SDCDriver *sdcp, uint8_t cmd, uint32_t arg,
   sdcp->sdio->ARG = arg;
   sdcp->sdio->CMD = (uint32_t)cmd | CH32_SDIO_CMD_WAITRESP_LONG |
                     CH32_SDIO_CMD_CPSMEN;
-  while (((sta = sdcp->sdio->STA) & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
-                                     SDIO_FLAG_CCRCFAIL)) == 0U)
-    ;
+  if (!sdc_lld_wait_sta(sdcp,
+                        SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                        SDIO_FLAG_CCRCFAIL, &sta)) {
+    sdcp->errors |= SDC_COMMAND_TIMEOUT;
+    sdcp->sdio->ICR = SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
+                      SDIO_FLAG_CCRCFAIL | SDIO_FLAG_CMDSENT;
+    return HAL_FAILED;
+  }
   sdcp->sdio->ICR = sta & (SDIO_FLAG_CMDREND | SDIO_FLAG_CTIMEOUT |
                            SDIO_FLAG_CCRCFAIL);
   if ((sta & CH32_SDIO_STA_ERROR_MASK) != 0U) {

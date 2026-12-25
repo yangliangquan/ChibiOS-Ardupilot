@@ -143,38 +143,54 @@ static void unit_disable(USART_TypeDef *u) {
 
 static void serve_interrupt(SerialDriver *sdp) {
   USART_TypeDef *u = sdp->usart;
+  uint32_t cr1;
   uint32_t sr = u->STATR;
-  uint32_t cr1 = u->CTLR1;
   uint32_t errs = 0U;
-  bool rx_event = false;
 
-  /* Reception, F1-style sequence: SR read then DATAR read. DATAR is also
-     read for IDLE and line errors, those flags are cleared by the SR/DR
-     sequence and would otherwise keep the interrupt asserted forever.
-     When RXNEIE is disabled (RX handled by DMA) do not read DATAR for
-     RXNE: the DMA engine owns the data and reading DATAR would steal the
-     byte from it. */
-  if ((sr & (USART_STATR_RXNE | USART_STATR_IDLE | USART_STATR_ORE |
-             USART_STATR_FE | USART_STATR_NE | USART_STATR_PE)) != 0U) {
-    const bool rxne_irq = ((cr1 & USART_CTLR1_RXNEIE) != 0U) &&
-                          ((sr & USART_STATR_RXNE) != 0U);
-    const bool idle_or_err = (sr & (USART_STATR_IDLE | USART_STATR_ORE |
-                                    USART_STATR_FE | USART_STATR_NE |
-                                    USART_STATR_PE)) != 0U;
-    if (rxne_irq || idle_or_err) {
-      uint16_t data = (uint16_t)u->DATAR;
-
-      if (rxne_irq) {
-        osalSysLockFromISR();
-        if (iqPutI(&sdp->iqueue, (msg_t)data) < MSG_OK) {
-          errs |= SD_OVERRUN_ERROR;
-        }
-        osalSysUnlockFromISR();
-      }
-      rx_event = true;
-    }
+  /* Special case, LIN break detection.*/
+  if ((sr & USART_STATR_LBD) != 0U) {
+    osalSysLockFromISR();
+    chnAddFlagsI(sdp, SD_BREAK_DETECTED);
+    u->STATR = ~USART_STATR_LBD;
+    osalSysUnlockFromISR();
   }
-  /* Transmission, buffer empty. */
+
+  /* Data available.  Mirrors the STM32 USARTv1 LLD: clear the line
+     errors and drain RXNE in a loop, leaving IDLE to the upper layer
+     irq_cb hook.  On CH32 the IDLE flag is also cleared by the SR/DR
+     read sequence, so the hook still has to read DATAR once. */
+  osalSysLockFromISR();
+  while ((sr & (USART_STATR_RXNE | USART_STATR_ORE | USART_STATR_NE |
+               USART_STATR_FE | USART_STATR_PE)) != 0U) {
+    uint8_t b;
+
+    if ((sr & USART_STATR_ORE) != 0U) {
+      errs |= SD_OVERRUN_ERROR;
+    }
+    if ((sr & USART_STATR_FE) != 0U) {
+      errs |= SD_FRAMING_ERROR;
+    }
+    if ((sr & USART_STATR_NE) != 0U) {
+      errs |= SD_NOISE_ERROR;
+    }
+    if ((sr & USART_STATR_PE) != 0U) {
+      errs |= SD_PARITY_ERROR;
+    }
+
+    b = (uint8_t)u->DATAR;
+    if ((sr & USART_STATR_RXNE) != 0U) {
+      if (iqPutI(&sdp->iqueue, (msg_t)b) < MSG_OK) {
+        errs |= SD_OVERRUN_ERROR;
+      }
+    }
+    sr = u->STATR;
+  }
+  osalSysUnlockFromISR();
+
+  /* Caching CR1.*/
+  cr1 = u->CTLR1;
+
+  /* Transmission buffer empty.*/
   if (((cr1 & USART_CTLR_TXEIE) != 0U) && ((sr & USART_STATR_TXE) != 0U)) {
     msg_t b;
 
@@ -190,7 +206,7 @@ static void serve_interrupt(SerialDriver *sdp) {
     osalSysUnlockFromISR();
   }
 
-  /* Physical transmission end. */
+  /* Physical transmission end.*/
   if (((cr1 & USART_CTLR_TCIE) != 0U) && ((sr & USART_STATR_TC) != 0U)) {
     osalSysLockFromISR();
     if (oqIsEmptyI(&sdp->oqueue)) {
@@ -200,29 +216,9 @@ static void serve_interrupt(SerialDriver *sdp) {
     osalSysUnlockFromISR();
   }
 
-  /* Line errors. */
-  if ((sr & USART_STATR_ORE) != 0U) {
-    errs |= SD_OVERRUN_ERROR;
-  }
-  if ((sr & USART_STATR_FE) != 0U) {
-    errs |= SD_FRAMING_ERROR;
-  }
-  if ((sr & USART_STATR_NE) != 0U) {
-    errs |= SD_NOISE_ERROR;
-  }
-  if ((sr & USART_STATR_PE) != 0U) {
-    errs |= SD_PARITY_ERROR;
-  }
-
+  /* Writing CR1 once.*/
   u->CTLR1 = cr1;
-
-  /* Only invoke the upper layer hook on reception/idle/error events.
-     Calling it for TXE/TC interrupts makes the AP_HAL RX-DMA callback
-     disable RX DMA right after transmitting a request, dropping the
-     reply bytes that arrive before the next 1ms RX tick restarts DMA. */
-  if (rx_event) {
-    _serial_irq_code(sdp);
-  }
+  _serial_irq_code(sdp);
 
   if (errs != 0U) {
     osalSysLockFromISR();

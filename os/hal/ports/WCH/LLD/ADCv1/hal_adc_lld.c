@@ -181,8 +181,8 @@ msg_t adc_lld_start(ADCDriver *adcp) {
      routing is persistent for the lifetime of the driver.*/
   if (adcp->dmastp == NULL) {
     if (adcp->adc == ADC1) {
-#if defined(STM32_ADC_ADC1_DMA_STREAM)
-      adcp->dmastp = dmaStreamAllocI(STM32_ADC_ADC1_DMA_STREAM,
+#if defined(CH32_ADC1_DMA_STREAM)
+      adcp->dmastp = dmaStreamAllocI(CH32_ADC1_DMA_STREAM,
                                      CH32H417_ADC_ADC1_DMA_PRIORITY,
                                      (ch32_dmaisr_t)adc_lld_serve_interrupt,
                                      (void *)adcp);
@@ -199,8 +199,8 @@ msg_t adc_lld_start(ADCDriver *adcp) {
       ch32DmaStreamSetRequest(adcp->dmastp, CH32_DMAMUX_ADC1);
     }
     else {
-#if defined(STM32_ADC_ADC2_DMA_STREAM)
-      adcp->dmastp = dmaStreamAllocI(STM32_ADC_ADC2_DMA_STREAM,
+#if defined(CH32_ADC2_DMA_STREAM)
+      adcp->dmastp = dmaStreamAllocI(CH32_ADC2_DMA_STREAM,
                                      CH32H417_ADC_ADC2_DMA_PRIORITY,
                                      (ch32_dmaisr_t)adc_lld_serve_interrupt,
                                      (void *)adcp);
